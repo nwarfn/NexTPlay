@@ -1,4 +1,5 @@
-# Builds an unsigned Porthole IPA from a pull request (or main) and attaches it to the run. It never signs, publishes or uses a secret.
+# Builds an unsigned Porthole IPA from a pull request (or main) and attaches it to the run.
+# Pushes to main and manual runs on main also publish it as a GitHub release. It never signs or uses a repository secret.
 #
 # The engine (Wine, FEX, DXMT, the Discord libraries) is not built here: it is one prebuilt file, the "engine pack", published once on a release of the
 # upstream repository and pinned by its SHA-256 in docs/ENGINE_PACK.sha256 (see docs/ENGINE_PACK.md). It is downloaded once and cached, so a build only compiles
@@ -21,6 +22,8 @@ jobs:
   ipa:
     runs-on: xcode-27            # GitHub's Apple-silicon image with Xcode 27 (free for public repositories)
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -88,3 +91,26 @@ jobs:
           path: out/*.ipa
           retention-days: 14
           if-no-files-found: error
+
+  release:
+    needs: ipa
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write            # only this job can write; pull request code never runs here
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Porthole-${{ needs.ipa.outputs.version }}-unsigned
+          path: out
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ipa.outputs.version }}
+        run: |
+          gh release create "v$VERSION-build.${{ github.run_number }}" out/*.ipa \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Porthole $VERSION (build ${{ github.run_number }})" \
+            --generate-notes
